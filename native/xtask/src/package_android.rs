@@ -159,7 +159,14 @@ pub fn run() -> Result<(), String> {
         cargo(&sdk, &android)?
             .arg("-o")
             .arg(generated.join("jniLibs"))
-            .args(["build", "--release", "--locked", "-p", "livi-android"]),
+            .args([
+                "build",
+                "--release",
+                "--locked",
+                "--keep-going",
+                "-p",
+                "livi-android",
+            ]),
     )?;
 
     let gst = root.join("assets/gstreamer").join(abi.gst);

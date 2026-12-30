@@ -39,6 +39,22 @@ jobs:
       - name: Set up the Android build
         uses: ./.github/actions/android-setup
 
+      # Skia has no 32-bit binary to download, so it is built here. Reading the NDK's headers takes
+      # a libclang as new as the NDK's own, the runner's is too old.
+      - name: Install a newer libclang
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
+          echo "deb https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm.list > /dev/null
+          sudo apt-get update || true
+          for v in 21 20; do
+            if sudo apt-get install -y --no-install-recommends "libclang1-$v"; then break; fi
+          done
+          ls "/usr/lib/llvm-$v/lib/"libclang*
+          echo "LIBCLANG_PATH=/usr/lib/llvm-$v/lib" >> "$GITHUB_ENV"
+
       - name: Restore the GStreamer bundle
         id: gst
         uses: actions/cache/restore@v6
@@ -84,15 +100,16 @@ jobs:
           path: ~/.android/debug.keystore
           key: debug-keystore
 
-      - name: Cache Cargo and Gradle
-        uses: actions/cache@v6
+      - name: Restore Cargo and Gradle
+        id: work
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry
             native/target
             ~/.gradle/wrapper/dists
             ~/.gradle/caches
-          key: jeep-${{ hashFiles('native/Cargo.lock', 'android/gradle.properties') }}-${{ github.run_id }}
+          key: jeep-${{ hashFiles('native/Cargo.lock', 'android/gradle.properties') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: jeep-${{ hashFiles('native/Cargo.lock', 'android/gradle.properties') }}-
 
       - name: Build the apk
@@ -105,6 +122,18 @@ jobs:
             -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
           rm -rf ../dist
           cargo xtask package-android
+
+      # Also after a failure, so the next try starts where this one stopped.
+      - name: Save Cargo and Gradle
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            native/target
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches
+          key: ${{ steps.work.outputs.cache-primary-key }}
 
       - name: Upload the apk
         uses: actions/upload-artifact@v7
