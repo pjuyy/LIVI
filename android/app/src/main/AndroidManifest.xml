@@ -51,6 +51,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".LiviLog"
+            android:exported="true"
+            android:label="LIVI Log"
+            android:process=":log"
+            android:taskAffinity="dev.fio.livi.log">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
         <receiver
             android:name=".LiviBoot"
             android:exported="true">

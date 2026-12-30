@@ -141,12 +141,34 @@ jobs:
           name: LIVI-jeep-32bit-apk
           path: dist/*.apk
 
+      # What the unit's linker would refuse: text relocations, unknown libraries, missing symbols.
+      - name: Check the libraries against Android 9
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          bin=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)
+          sys=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/sysroot/usr/lib/arm-linux-androideabi/28)
+          mkdir -p "$RUNNER_TEMP/x" && unzip -qo dist/*.apk 'lib/*' -d "$RUNNER_TEMP/x"
+          libs="$RUNNER_TEMP/x/lib/armeabi-v7a"
+          for l in "$libs"/*.so "$sys"/*.so; do "$bin/llvm-nm" -D --defined-only "$l"; done 2>/dev/null \
+            | awk '{ print $NF }' | sed 's/@.*//' | sort -u > "$RUNNER_TEMP/have"
+          for l in "$libs"/*.so; do
+            echo "== $(basename "$l")"
+            "$bin/llvm-readelf" -d "$l" | grep -E 'NEEDED|TEXTREL|FLAGS'
+            echo "missing on Android 9:"
+            "$bin/llvm-nm" -D --undefined-only "$l" | awk '$1 == "U" { print $2 }' | sed 's/@.*//' | sort -u \
+              | comm -23 - "$RUNNER_TEMP/have"
+          done
+
       # Calls newer than Android 9 show up here as NewApi.
       - name: Lint
         if: ${{ !cancelled() }}
         continue-on-error: true
         working-directory: android
-        run: ./gradlew :app:lintRelease
+        run: |
+          ./gradlew :app:lintRelease > /dev/null 2>&1 || true
+          find app/build -name 'lint-results-release.txt' | head -1 | xargs grep -h NewApi
 
       - name: Upload the lint report
         if: ${{ !cancelled() }}
