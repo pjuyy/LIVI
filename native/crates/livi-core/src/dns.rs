@@ -170,21 +170,42 @@ async fn ask(name: &str, kind: u16) -> Result<Vec<u8>, String> {
 
 #[cfg(target_os = "android")]
 mod android {
-    use std::ffi::{CStr, c_char, c_int};
+    use std::ffi::{CStr, c_char, c_int, c_void};
 
-    #[link(name = "android")]
-    unsafe extern "C" {
-        fn android_res_nquery(
-            network: u64,
-            name: *const c_char,
-            class: c_int,
-            kind: c_int,
-            flags: u32,
-        ) -> c_int;
-        fn android_res_nresult(fd: c_int, rcode: *mut c_int, answer: *mut u8, len: usize) -> c_int;
+    type NQuery = unsafe extern "C" fn(u64, *const c_char, c_int, c_int, u32) -> c_int;
+    type NResult = unsafe extern "C" fn(c_int, *mut c_int, *mut u8, usize) -> c_int;
+
+    fn symbol(name: &CStr) -> Result<*mut c_void, String> {
+        // SAFETY: both names are nul-terminated, libandroid stays loaded for the process.
+        let found = unsafe {
+            let lib = libc::dlopen(c"libandroid.so".as_ptr(), libc::RTLD_NOW);
+            if lib.is_null() {
+                lib
+            } else {
+                libc::dlsym(lib, name.as_ptr())
+            }
+        };
+        if found.is_null() {
+            return Err("DNS queries need Android 10".to_string());
+        }
+        Ok(found)
+    }
+
+    /// Looked up at runtime, a library linked to them does not load below Android 10.
+    fn resolver() -> Result<(NQuery, NResult), String> {
+        let query = symbol(c"android_res_nquery")?;
+        let result = symbol(c"android_res_nresult")?;
+        // SAFETY: the signatures are the ones of <android/multinetwork.h>.
+        Ok(unsafe {
+            (
+                std::mem::transmute::<*mut c_void, NQuery>(query),
+                std::mem::transmute::<*mut c_void, NResult>(result),
+            )
+        })
     }
 
     pub fn query(name: &CStr, class: u16, kind: u16) -> Result<Vec<u8>, String> {
+        let (android_res_nquery, android_res_nresult) = resolver()?;
         let mut buf = vec![0; super::MAX_ANSWER];
         let mut rcode = 0;
         // SAFETY: name is nul-terminated and outlives the call.
