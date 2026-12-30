@@ -146,7 +146,7 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: |
-          set -uo pipefail
+          set +e +o pipefail
           bin=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)
           sys=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/sysroot/usr/lib/arm-linux-androideabi/28)
           mkdir -p "$RUNNER_TEMP/x" && unzip -qo dist/*.apk 'lib/*' -d "$RUNNER_TEMP/x"
@@ -168,7 +168,7 @@ jobs:
         working-directory: android
         run: |
           ./gradlew :app:lintRelease > /dev/null 2>&1 || true
-          find app/build -name 'lint-results-release.txt' | head -1 | xargs grep -h NewApi
+          grep -rh '\[NewApi\]' app/build --include='lint-results-release.txt' | sort -u || true
 
       - name: Upload the lint report
         if: ${{ !cancelled() }}
