@@ -22,7 +22,6 @@ import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.FileUtils;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.util.Log;
@@ -61,6 +60,8 @@ public class LiviActivity extends NativeActivity {
     private static final long CONSENT_WAIT_MS = 120_000;
     private static final long CONSENT_POLL_MS = 500;
     private static final int PICK_REQUEST = 3;
+    private static final int OFFSTAGE_PX = 20_000;
+    private static final int COPY_BUFFER = 64 * 1024;
     private static final String INSTALLED = "dev.fio.livi.INSTALLED";
 
     private static final SparseArray<double[]> OPEN_PLANES = new SparseArray<>();
@@ -99,7 +100,7 @@ public class LiviActivity extends NativeActivity {
         } catch (Exception e) {
             Log.w("livi", "[gst] " + e);
         }
-        Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        Display display = LiviSdk.LEVEL >= Build.VERSION_CODES.R
                 ? getDisplay()
                 : getWindowManager().getDefaultDisplay();
         Display.Mode mode = display.getMode();
@@ -121,7 +122,7 @@ public class LiviActivity extends NativeActivity {
         }
         wanted.add(Manifest.permission.RECORD_AUDIO);
         wanted.addAll(Arrays.asList(LiviMedia.PERMISSIONS));
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
+        if (LiviSdk.LEVEL >= Build.VERSION_CODES.CINNAMON_BUN) {
             wanted.add(Manifest.permission.ACCESS_LOCAL_NETWORK);
         }
         requestPermissions(wanted.toArray(new String[0]), PERMISSIONS_REQUEST);
@@ -206,6 +207,10 @@ public class LiviActivity extends NativeActivity {
     }
 
     private static void reveal(SurfaceView view) {
+        if (LiviSdk.LEVEL < Build.VERSION_CODES.Q) {
+            view.setTranslationX(view.getAlpha() > 0 ? 0 : OFFSTAGE_PX);
+            return;
+        }
         SurfaceControl control = view.getSurfaceControl();
         if (control != null && control.isValid()) {
             new SurfaceControl.Transaction().setAlpha(control, view.getAlpha()).apply();
@@ -332,7 +337,7 @@ public class LiviActivity extends NativeActivity {
 
     private void applyKiosk() {
         boolean on = kiosk;
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+        if (LiviSdk.LEVEL < Build.VERSION_CODES.R) {
             getWindow().getDecorView().setSystemUiVisibility(on
                     ? View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                             | View.SYSTEM_UI_FLAG_FULLSCREEN
@@ -371,7 +376,7 @@ public class LiviActivity extends NativeActivity {
             public void onReceive(Context context, Intent intent) {
                 int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
                 if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-                    startActivity(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    startActivity(LiviSdk.LEVEL >= Build.VERSION_CODES.TIRAMISU
                             ? intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class)
                             : intent.getParcelableExtra(Intent.EXTRA_INTENT));
                 } else if (status == PackageInstaller.STATUS_SUCCESS) {
@@ -388,7 +393,7 @@ public class LiviActivity extends NativeActivity {
             PackageInstaller.SessionParams params =
                     new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             params.setAppPackageName(getPackageName());
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (LiviSdk.LEVEL >= Build.VERSION_CODES.S) {
                 params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
             }
             int id = installer.createSession(params);
@@ -396,7 +401,7 @@ public class LiviActivity extends NativeActivity {
                 File apk = new File(path);
                 try (InputStream in = new FileInputStream(apk);
                         OutputStream out = session.openWrite("livi.apk", 0, apk.length())) {
-                    FileUtils.copy(in, out);
+                    pipe(in, out);
                     session.fsync(out);
                 }
                 Intent done = new Intent(INSTALLED).setPackage(getPackageName());
@@ -450,6 +455,14 @@ public class LiviActivity extends NativeActivity {
         }
     }
 
+    private static void pipe(InputStream in, OutputStream out) throws IOException {
+        byte[] buffer = new byte[COPY_BUFFER];
+        int n;
+        while ((n = in.read(buffer)) > 0) {
+            out.write(buffer, 0, n);
+        }
+    }
+
     private void copy(Uri uri) {
         File picked = new File(getCacheDir(), "picked");
         try (InputStream in = getContentResolver().openInputStream(uri);
@@ -457,7 +470,7 @@ public class LiviActivity extends NativeActivity {
             if (in == null) {
                 throw new IOException("nothing to read at " + uri);
             }
-            FileUtils.copy(in, out);
+            pipe(in, out);
         } catch (IOException e) {
             Log.w("livi", "[pick] " + e);
             return;

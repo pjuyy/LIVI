@@ -11,6 +11,7 @@ import android.content.SharedPreferences;
 import android.content.UriPermission;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
@@ -19,6 +20,8 @@ import android.os.storage.StorageVolume;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.util.Log;
+import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -37,10 +40,14 @@ final class LiviStorage {
     private static final long SETTLE_MS = 5_000;
     private static final long GONE_MS = 30_000;
     private static final Map<String, long[]> seen = new HashMap<>();
+    private static volatile Map<String, File> drives = Collections.emptyMap();
 
     private LiviStorage() {}
 
     static synchronized String[] roots(Activity activity) {
+        if (plain()) {
+            return drives(activity);
+        }
         List<String> out = new ArrayList<>();
         Set<String> granted = grants(activity);
         for (String id : granted) {
@@ -103,7 +110,70 @@ final class LiviStorage {
         return path.isEmpty() || id.endsWith(":") ? id + path : id + "/" + path;
     }
 
+    /** Below Android 10 the storage permission is enough to read a drive, no folder picker needed. */
+    private static boolean plain() {
+        return LiviSdk.LEVEL < Build.VERSION_CODES.Q;
+    }
+
+    private static String[] drives(Activity activity) {
+        StorageManager storage = activity.getSystemService(StorageManager.class);
+        List<String> out = new ArrayList<>();
+        if (storage == null) {
+            return new String[0];
+        }
+        Map<String, File> found = new HashMap<>();
+        for (StorageVolume volume : storage.getStorageVolumes()) {
+            if (volume.isPrimary() || !mounted(volume)) {
+                continue;
+            }
+            File dir = directory(volume);
+            if (dir == null) {
+                Log.w(TAG, "[storage] no path for " + volume);
+                continue;
+            }
+            found.put(dir.getName(), dir);
+            out.add(dir.getName());
+            out.add(volume.getDescription(activity));
+        }
+        drives = found;
+        return out.toArray(new String[0]);
+    }
+
+    private static File directory(StorageVolume volume) {
+        try {
+            Object path = StorageVolume.class.getMethod("getPath").invoke(volume);
+            if (path != null) {
+                return new File(path.toString());
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            Log.w(TAG, "[storage] " + e);
+        }
+        return volume.getUuid() == null ? null : new File("/storage", volume.getUuid());
+    }
+
+    private static File file(String root, String path) {
+        File dir = drives.get(root);
+        return dir == null ? null : new File(dir, path);
+    }
+
+    private static String[] files(String root, String path) {
+        File dir = file(root, path);
+        File[] entries = dir == null ? null : dir.listFiles();
+        if (entries == null) {
+            Log.w(TAG, "[storage] " + root + ":" + path + " unreadable");
+            return null;
+        }
+        String[] out = new String[entries.length];
+        for (int i = 0; i < entries.length; i++) {
+            out[i] = (entries[i].isDirectory() ? "d" : "f") + entries[i].getName();
+        }
+        return out;
+    }
+
     static String[] list(Activity activity, String root, String path) {
+        if (plain()) {
+            return files(root, path);
+        }
         String id = id(root);
         Uri tree = DocumentsContract.buildTreeDocumentUri(AUTHORITY, id);
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, inside(id, path));
@@ -125,6 +195,17 @@ final class LiviStorage {
     }
 
     static int open(Activity activity, String root, String path) {
+        if (plain()) {
+            File file = file(root, path);
+            try {
+                return file == null
+                        ? -1
+                        : ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).detachFd();
+            } catch (IOException e) {
+                Log.w(TAG, "[storage] " + root + ":" + path + " does not open: " + e);
+                return -1;
+            }
+        }
         String id = id(root);
         Uri tree = DocumentsContract.buildTreeDocumentUri(AUTHORITY, id);
         Uri document = DocumentsContract.buildDocumentUriUsingTree(tree, inside(id, path));

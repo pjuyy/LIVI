@@ -108,6 +108,25 @@ pub fn read_mfi_chip(path: &Path) -> Option<Option<MfiChip>> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
+fn mfi_blocked(chip: &Path) -> PathBuf {
+    chip.with_extension("blocked.json")
+}
+
+/// Kept beside the chip's file, for the buses that could not be probed.
+pub fn write_mfi_blocked(chip: &Path, buses: &[u32]) {
+    let path = mfi_blocked(chip);
+    if let Err(e) = std::fs::write(&path, serde_json::to_vec(buses).unwrap_or_default()) {
+        eprintln!("[helper] {}: {e}", path.display());
+    }
+}
+
+pub fn read_mfi_blocked(chip: &Path) -> Vec<u32> {
+    std::fs::read(mfi_blocked(chip))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelperSettings {
     pub wireless_android_auto: bool,

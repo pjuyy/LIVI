@@ -52,7 +52,7 @@ final class LiviHotspot {
     private static final long GROUP_WAIT_MS = 10_000;
     private static final long POLL_MS = 250;
 
-    static final String[] PERMISSIONS = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    static final String[] PERMISSIONS = LiviSdk.LEVEL >= Build.VERSION_CODES.TIRAMISU
             ? new String[] {Manifest.permission.NEARBY_WIFI_DEVICES}
             : new String[] {Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION};
 
@@ -97,7 +97,7 @@ final class LiviHotspot {
     private static String[] open(
             Activity activity, WifiManager wifi, String name, String passphrase, int frequency, boolean anyInBand)
             throws Exception {
-        if (!localRefused && Build.VERSION.SDK_INT >= 36 && frequency >= 5000) {
+        if (!localRefused && LiviSdk.LEVEL >= 36 && frequency >= 5000) {
             String[] up = local(wifi, name, passphrase, frequency);
             if (up != null) {
                 return up;
@@ -119,27 +119,30 @@ final class LiviHotspot {
             channel = manager.initialize(activity, thread.getLooper(), LiviHotspot::gone);
             watch(activity);
         }
-        if (!p2pReady()) {
+        if (!p2pReady(activity)) {
             Log.w(TAG, "[ap] Wi-Fi Direct stayed off");
             return null;
         }
         call(done -> manager.removeGroup(channel, done));
+        if (LiviSdk.LEVEL < Build.VERSION_CODES.Q) {
+            return unnamed(frequency, anyInBand);
+        }
         String network = PREFIX + name;
-        int refused = create(new WifiP2pConfig.Builder()
+        int refused = create(named(new WifiP2pConfig.Builder()
                 .setNetworkName(network)
                 .setPassphrase(passphrase)
                 .setGroupOperatingFrequency(frequency)
-                .build());
+                .build()));
         if (refused != DONE && anyInBand) {
             Log.w(TAG, "[ap] " + network + " at " + frequency + " MHz refused with reason " + refused
                     + ", trying the band");
-            refused = create(new WifiP2pConfig.Builder()
+            refused = create(named(new WifiP2pConfig.Builder()
                     .setNetworkName(network)
                     .setPassphrase(passphrase)
                     .setGroupOperatingBand(frequency >= 5000
                             ? WifiP2pConfig.GROUP_OWNER_BAND_5GHZ
                             : WifiP2pConfig.GROUP_OWNER_BAND_2GHZ)
-                    .build());
+                    .build()));
         }
         if (refused != DONE) {
             Log.w(TAG, "[ap] " + network + " at " + frequency + " MHz refused with reason " + refused);
@@ -162,6 +165,60 @@ final class LiviHotspot {
         };
     }
 
+    /**
+     * Below Android 10 the system picks the group's name and passphrase and keeps them, so a phone
+     * finds the same network again. Only the channel can be asked for.
+     */
+    private static String[] unnamed(int frequency, boolean anyChannel) throws Exception {
+        boolean tuned = tune(frequency);
+        int refused = create(done -> manager.createGroup(channel, done));
+        if (refused != DONE && tuned && anyChannel) {
+            Log.w(TAG, "[ap] " + frequency + " MHz refused with reason " + refused + ", trying any channel");
+            tune(0);
+            tuned = false;
+            refused = create(done -> manager.createGroup(channel, done));
+        }
+        if (refused != DONE) {
+            Log.w(TAG, "[ap] Wi-Fi Direct refused with reason " + refused);
+            return null;
+        }
+        WifiP2pGroup group = formed();
+        if (group == null) {
+            Log.w(TAG, "[ap] the Wi-Fi Direct group did not come up");
+            return null;
+        }
+        String iface = group.getInterface();
+        if (!addressed(iface)) {
+            Log.w(TAG, "[ap] " + group.getNetworkName() + " is up, but " + iface + " has no address");
+            return null;
+        }
+        // Unknown stays 0, LIVI then names the channel from its settings.
+        int onAir = tuned ? frequency : 0;
+        Log.i(TAG, "[ap] " + group.getNetworkName() + " is up on " + iface + ", asked for "
+                + (tuned ? frequency + " MHz" : "no channel"));
+        return new String[] {iface, group.getNetworkName(), group.getPassphrase(), Integer.toString(onAir)};
+    }
+
+    /** The channel setter is not in the public API. 0 lets the system choose again. */
+    private static boolean tune(int frequency) {
+        int number = frequency == 0 ? 0 : frequency >= 5000 ? (frequency - 5000) / 5 : (frequency - 2407) / 5;
+        try {
+            Method set = WifiP2pManager.class.getMethod(
+                    "setWifiP2pChannels",
+                    WifiP2pManager.Channel.class, int.class, int.class, WifiP2pManager.ActionListener.class);
+            CompletableFuture<Integer> result = new CompletableFuture<>();
+            set.invoke(manager, channel, 0, number, listener(result));
+            int refused = result.get(CALL_WAIT_S, TimeUnit.SECONDS);
+            if (refused == DONE) {
+                return true;
+            }
+            Log.w(TAG, "[ap] channel " + number + " refused with reason " + refused);
+        } catch (Exception e) {
+            Log.w(TAG, "[ap] no say in the channel: " + e);
+        }
+        return false;
+    }
+
     static synchronized void stop() {
         String[] was = granted;
         if (was == null) {
@@ -175,6 +232,9 @@ final class LiviHotspot {
                 hotspot.close();
             } else {
                 call(done -> manager.removeGroup(channel, done));
+                if (LiviSdk.LEVEL < Build.VERSION_CODES.Q) {
+                    tune(0);
+                }
             }
             Log.i(TAG, "[ap] " + was[1] + " closed");
         } catch (Exception e) {
@@ -337,7 +397,7 @@ final class LiviHotspot {
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                WifiP2pInfo info = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                WifiP2pInfo info = LiviSdk.LEVEL >= Build.VERSION_CODES.TIRAMISU
                         ? intent.getParcelableExtra(WifiP2pManager.EXTRA_WIFI_P2P_INFO, WifiP2pInfo.class)
                         : intent.getParcelableExtra(WifiP2pManager.EXTRA_WIFI_P2P_INFO);
                 if (info != null && !info.groupFormed) {
@@ -350,14 +410,17 @@ final class LiviHotspot {
             }
         };
         IntentFilter filter = new IntentFilter(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (LiviSdk.LEVEL >= Build.VERSION_CODES.TIRAMISU) {
             activity.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {
             activity.registerReceiver(receiver, filter);
         }
     }
 
-    private static boolean p2pReady() throws Exception {
+    private static boolean p2pReady(Activity activity) throws Exception {
+        if (LiviSdk.LEVEL < Build.VERSION_CODES.Q) {
+            return LiviActivity.awaited(() -> p2pOn(activity));
+        }
         long deadline = System.currentTimeMillis() + GROUP_WAIT_MS;
         while (System.currentTimeMillis() < deadline) {
             CompletableFuture<Integer> state = new CompletableFuture<>();
@@ -370,10 +433,22 @@ final class LiviHotspot {
         return false;
     }
 
-    private static int create(WifiP2pConfig config) throws Exception {
+    private static Consumer<WifiP2pManager.ActionListener> named(WifiP2pConfig config) {
+        return done -> manager.createGroup(channel, config, done);
+    }
+
+    private static boolean p2pOn(Activity activity) {
+        // Sticky, so it answers with the state as it is now.
+        Intent state = activity.registerReceiver(null, new IntentFilter(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION));
+        return state != null
+                && state.getIntExtra(WifiP2pManager.EXTRA_WIFI_STATE, WifiP2pManager.WIFI_P2P_STATE_DISABLED)
+                        == WifiP2pManager.WIFI_P2P_STATE_ENABLED;
+    }
+
+    private static int create(Consumer<WifiP2pManager.ActionListener> group) throws Exception {
         int refused = DONE;
         for (int i = 0; i < TRIES; i++) {
-            refused = call(done -> manager.createGroup(channel, config, done));
+            refused = call(group);
             if (refused != WifiP2pManager.BUSY) {
                 return refused;
             }
@@ -384,7 +459,12 @@ final class LiviHotspot {
 
     private static int call(Consumer<WifiP2pManager.ActionListener> action) throws Exception {
         CompletableFuture<Integer> result = new CompletableFuture<>();
-        action.accept(new WifiP2pManager.ActionListener() {
+        action.accept(listener(result));
+        return result.get(CALL_WAIT_S, TimeUnit.SECONDS);
+    }
+
+    private static WifiP2pManager.ActionListener listener(CompletableFuture<Integer> result) {
+        return new WifiP2pManager.ActionListener() {
             @Override
             public void onSuccess() {
                 result.complete(DONE);
@@ -394,8 +474,7 @@ final class LiviHotspot {
             public void onFailure(int reason) {
                 result.complete(reason);
             }
-        });
-        return result.get(CALL_WAIT_S, TimeUnit.SECONDS);
+        };
     }
 
     private static WifiP2pGroup formed() throws Exception {
@@ -404,12 +483,18 @@ final class LiviHotspot {
             CompletableFuture<WifiP2pGroup> info = new CompletableFuture<>();
             manager.requestGroupInfo(channel, info::complete);
             WifiP2pGroup group = info.get(CALL_WAIT_S, TimeUnit.SECONDS);
-            if (group != null && group.isGroupOwner() && group.getInterface() != null && group.getFrequency() > 0) {
+            if (group != null && group.isGroupOwner() && group.getInterface() != null && settled(group)) {
                 return group;
             }
             Thread.sleep(POLL_MS);
         }
         return null;
+    }
+
+    private static boolean settled(WifiP2pGroup group) {
+        return LiviSdk.LEVEL < Build.VERSION_CODES.Q
+                ? group.getNetworkName() != null && group.getPassphrase() != null
+                : group.getFrequency() > 0;
     }
 
     private static boolean addressed(String iface) throws InterruptedException {
@@ -432,7 +517,11 @@ final class LiviHotspot {
         if (wifi.isWifiEnabled()) {
             return true;
         }
-        activity.runOnUiThread(() -> activity.startActivity(new Intent(Settings.Panel.ACTION_WIFI)));
+        if (LiviSdk.LEVEL < Build.VERSION_CODES.Q) {
+            wifi.setWifiEnabled(true);
+        } else {
+            activity.runOnUiThread(() -> activity.startActivity(new Intent(Settings.Panel.ACTION_WIFI)));
+        }
         return LiviActivity.awaited(wifi::isWifiEnabled);
     }
 

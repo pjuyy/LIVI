@@ -167,6 +167,7 @@ impl Core {
             s.mfi = livi_core_proto::state::Mfi {
                 probed: s.mfi.probed,
                 chip: s.mfi.chip.take(),
+                blocked: std::mem::take(&mut s.mfi.blocked),
                 ..view
             }
         });

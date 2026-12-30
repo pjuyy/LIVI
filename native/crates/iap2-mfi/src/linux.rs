@@ -12,6 +12,8 @@ use crate::*;
 
 const I2C_SLAVE: libc::c_ulong = 0x0703;
 
+const UNLISTED_BUSES: u32 = 16;
+
 const GPIO_CHIP: &str = "/dev/gpiochip0";
 const GPIO_V2_LINE_FLAG_OUTPUT: u64 = 1 << 3;
 const GPIO_V2_GET_LINE_IOCTL: u32 =
@@ -116,9 +118,7 @@ impl I2cCoprocessor {
             Ok(gpio) => Some(PowerLine::on(gpio)?),
             Err(_) => None,
         };
-        let mut chip = Self::scan().ok_or(MfiError::NoChip {
-            probed: DEV_ADDR_CANDIDATES.to_vec(),
-        })?;
+        let mut chip = Self::scan()?;
         chip._power = power;
         chip.protocol_major = chip.read_reg(REG_PROTOCOL_MAJOR, 1).ok().map(|v| v[0]);
         Ok(chip)
@@ -132,9 +132,12 @@ impl I2cCoprocessor {
         self.bus
     }
 
-    fn scan() -> Option<Self> {
-        let mut buses: Vec<u32> = fs::read_dir("/dev")
-            .ok()?
+    /// Android keeps apps from listing /dev, the first buses are then tried by name.
+    fn buses() -> Vec<u32> {
+        let Ok(dev) = fs::read_dir("/dev") else {
+            return (0..UNLISTED_BUSES).collect();
+        };
+        let mut buses: Vec<u32> = dev
             .filter_map(|e| {
                 e.ok()?
                     .file_name()
@@ -145,12 +148,26 @@ impl I2cCoprocessor {
             })
             .collect();
         buses.sort_unstable();
-        buses.into_iter().find_map(|bus| {
-            let mut file = fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(format!("/dev/i2c-{bus}"))
-                .ok()?;
+        buses
+    }
+
+    fn scan() -> Result<Self, MfiError> {
+        let mut blocked = Vec::new();
+        let found = Self::buses().into_iter().find_map(|bus| {
+            let path = format!("/dev/i2c-{bus}");
+            let mut file = match fs::OpenOptions::new().read(true).write(true).open(&path) {
+                Ok(file) => file,
+                Err(e) => {
+                    if e.kind() == std::io::ErrorKind::PermissionDenied {
+                        blocked.push(bus);
+                    }
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        println!("[mfi] {path}: {e}");
+                    }
+                    return None;
+                }
+            };
+            println!("[mfi] {path} opens, looking for the chip");
             let mut skip = Vec::new();
             while let Some(addr) = Self::probe(&file, &skip) {
                 let mut chip = Self {
@@ -168,6 +185,15 @@ impl I2cCoprocessor {
                 skip.push(addr);
             }
             None
+        });
+        found.ok_or_else(|| {
+            if blocked.is_empty() {
+                MfiError::NoChip {
+                    probed: DEV_ADDR_CANDIDATES.to_vec(),
+                }
+            } else {
+                MfiError::Blocked { buses: blocked }
+            }
         })
     }
 

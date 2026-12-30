@@ -54,7 +54,7 @@ final class LiviBluetooth {
     private static final int BUFFER = 4096;
     private static final int DISCOVERABLE_S = 3600;
 
-    static final String[] PERMISSIONS = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    static final String[] PERMISSIONS = LiviSdk.LEVEL >= Build.VERSION_CODES.S
             ? new String[] {
                 Manifest.permission.BLUETOOTH_CONNECT,
                 Manifest.permission.BLUETOOTH_ADVERTISE,

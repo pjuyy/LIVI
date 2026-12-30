@@ -82,6 +82,7 @@
     "mfiFiles3": "Fichiers, 3.0 (P-256)",
     "mfiFiles2": "Fichiers, 2.0 (RSA)",
     "mfiChip": "Coprocesseur",
+    "mfiBlocked": "I2C trouvé, accès refusé",
     "mfiNoChip": "Aucun coprocesseur trouvé",
     "gps": "GPS",
     "autoSwitchOnReverse": "Automatique en marche arrière",

@@ -22,7 +22,7 @@ import android.view.KeyEvent;
 import java.nio.ByteBuffer;
 
 final class LiviMedia {
-    static final String[] PERMISSIONS = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    static final String[] PERMISSIONS = LiviSdk.LEVEL >= Build.VERSION_CODES.TIRAMISU
             ? new String[] {Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_VIDEO}
             : new String[] {Manifest.permission.READ_EXTERNAL_STORAGE};
 
@@ -83,7 +83,7 @@ final class LiviMedia {
 
             @Override
             public boolean onMediaButtonEvent(Intent intent) {
-                KeyEvent event = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                KeyEvent event = LiviSdk.LEVEL >= Build.VERSION_CODES.TIRAMISU
                         ? intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent.class)
                         : intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
                 if (event != null && event.getKeyCode() == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {

@@ -484,6 +484,18 @@ public class SlintAndroidJavaHelper {
     private final Activity mActivity;
     private final SlintInputView mInputView;
 
+    // LIVI: some head units report a newer Android than they run, so R has to prove itself.
+    private static final int SDK = sdk();
+
+    private static int sdk() {
+        try {
+            Class.forName("android.view.WindowMetrics");
+            return Build.VERSION.SDK_INT;
+        } catch (ClassNotFoundException e) {
+            return Math.min(Build.VERSION.SDK_INT, Build.VERSION_CODES.Q);
+        }
+    }
+
     public SlintAndroidJavaHelper(Activity activity) {
         mActivity = activity;
         mInputView = new SlintInputView(activity);
@@ -495,7 +507,7 @@ public class SlintAndroidJavaHelper {
                 FrameLayout.LayoutParams.MATCH_PARENT);
         mActivity.addContentView(mInputView, params);
         View rootView = rootView();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (SDK >= Build.VERSION_CODES.R) {
             rootView.setOnApplyWindowInsetsListener((v, insets) -> dispatchInsets(insets));
             // Attach the IME animation callback to the input view rather than the
             // decor root: some OEM ROMs fail to render the IME surface when an
@@ -514,7 +526,7 @@ public class SlintAndroidJavaHelper {
         }
         // On API 34+, Back arrives via OnBackInvokedDispatcher; forward
         // it into Slint's key-event pipeline.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        if (SDK >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             mActivity.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, SlintAndroidJavaHelper::onBackInvoked);
         }
@@ -648,7 +660,7 @@ public class SlintAndroidJavaHelper {
     // Uses dark system bar icons when `light` is true, light ones otherwise.
     public void set_light_system_bars(boolean light) {
         mActivity.runOnUiThread(() -> {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (SDK >= Build.VERSION_CODES.R) {
                 int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                         | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
                 mActivity.getWindow().getInsetsController().setSystemBarsAppearance(light ? mask : 0, mask);
@@ -696,7 +708,7 @@ public class SlintAndroidJavaHelper {
 
     // Get the size of the window
     public Rect get_view_rect() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (SDK >= Build.VERSION_CODES.R) {
             // On Android 11 and above, we can get the window bounds directly
             return mActivity.getWindowManager().getCurrentWindowMetrics().getBounds();
         }
@@ -707,7 +719,7 @@ public class SlintAndroidJavaHelper {
     // On SDK level < 30, returns the inset for the safe area and the keyboard.
     // On SDK level >= 30, returns the inset for the safe area only.
     public Rect get_safe_area() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (SDK >= Build.VERSION_CODES.R) {
             return safeArea(mActivity.getWindowManager().getCurrentWindowMetrics().getWindowInsets());
         }
         // Note: `View.getRootWindowInsets` requires API level 23 or above

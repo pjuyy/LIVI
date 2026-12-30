@@ -27,8 +27,16 @@ pub const DEV_ADDR_CANDIDATES: [u16; 2] = [0x10, 0x11];
 pub enum MfiError {
     Timeout(String),
     ChallengeSize(usize),
-    AuthFailed { error_code: Option<u8> },
-    NoChip { probed: Vec<u16> },
+    AuthFailed {
+        error_code: Option<u8>,
+    },
+    NoChip {
+        probed: Vec<u16>,
+    },
+    /// Buses that exist but that the system keeps from this process.
+    Blocked {
+        buses: Vec<u32>,
+    },
     Io(String),
     File(String),
 }
@@ -49,6 +57,10 @@ impl core::fmt::Display for MfiError {
             MfiError::NoChip { probed } => {
                 let addrs: Vec<String> = probed.iter().map(|a| format!("0x{a:02X}")).collect();
                 write!(f, "no coprocessor answered at {}", addrs.join("/"))
+            }
+            MfiError::Blocked { buses } => {
+                let buses: Vec<String> = buses.iter().map(|b| format!("i2c-{b}")).collect();
+                write!(f, "no permission for {}", buses.join(", "))
             }
             MfiError::Io(e) => write!(f, "i2c io: {e}"),
             MfiError::File(e) => write!(f, "mfi files: {e}"),

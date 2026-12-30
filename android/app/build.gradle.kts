@@ -8,6 +8,7 @@ val liviVersion = rootDir.resolve("../native/Cargo.toml").readLines()
     .substringAfter('"')
     .substringBefore('"')
 val keystore = providers.environmentVariable("LIVI_ANDROID_KEYSTORE")
+val abi = providers.environmentVariable("LIVI_ANDROID_ABI").getOrElse("arm64-v8a")
 val minSdkLevel = providers.gradleProperty("livi.minSdk").get().toInt()
 val compileSdkLevel = providers.gradleProperty("livi.compileSdk").get().toInt()
 
@@ -22,7 +23,7 @@ android {
         versionName = liviVersion
         versionCode = liviVersion.split(".").map(String::toInt).reduce { code, part -> code * 100 + part }
         ndk {
-            abiFilters += "arm64-v8a"
+            abiFilters += abi
         }
     }
 

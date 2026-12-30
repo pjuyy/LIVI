@@ -105,7 +105,9 @@ impl Projection {
                 let targets = self.targets();
                 self.devices.page(targets, true);
                 let chip = livi_core_proto::helper::read_mfi_chip(&self.mfi_chip);
+                let blocked = livi_core_proto::helper::read_mfi_blocked(&self.mfi_chip);
                 self.hub.update(|s| {
+                    s.mfi.blocked = blocked;
                     s.mfi.probed = chip.is_some();
                     s.mfi.chip = chip.flatten();
                 });

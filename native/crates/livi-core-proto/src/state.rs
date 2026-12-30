@@ -398,6 +398,9 @@ pub struct Mfi {
     pub probed: bool,
     #[serde(default)]
     pub chip: Option<MfiChip>,
+    /// I2C buses the system keeps from LIVI, a chip may sit on them.
+    #[serde(default)]
+    pub blocked: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

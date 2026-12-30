@@ -82,6 +82,7 @@
     "mfiFiles3": "文件，3.0（P-256）",
     "mfiFiles2": "文件，2.0（RSA）",
     "mfiChip": "协处理器",
+    "mfiBlocked": "找到 I2C，但没有权限",
     "mfiNoChip": "未找到协处理器",
     "gps": "GPS",
     "autoSwitchOnReverse": "倒车时自动显示",

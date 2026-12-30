@@ -1,0 +1,128 @@
+name: jeep
+run-name: "32-bit apk → ${{ github.ref_name }}"
+
+# Builds the armeabi-v7a apk for Android 9 head units, GStreamer bundle included.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [jeep-armv7]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jeep-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  ANDROID_ABI: armeabi-v7a
+  LIVI_ANDROID_ABI: armeabi-v7a
+  BUNDLE: assets/gstreamer/android-armv7
+
+jobs:
+  apk:
+    name: Build the 32-bit apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust
+        run: |
+          set -euo pipefail
+          rustup update stable --no-self-update
+          rustup toolchain install
+          rustc --version
+
+      - name: Set up the Android build
+        uses: ./.github/actions/android-setup
+
+      - name: Restore the GStreamer bundle
+        id: gst
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.BUNDLE }}
+          key: gst-armv7-${{ hashFiles('assets/gstreamer/android-arm64/version.txt', 'scripts/gstreamer/*-android.sh') }}
+
+      - name: Build the GStreamer bundle
+        if: steps.gst.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build libglib2.0-dev-bin pkg-config
+          pipx install meson
+          version=$(tr -d '[:space:]' < assets/gstreamer/android-arm64/version.txt)
+          base="https://gstreamer.freedesktop.org/data/pkg/android/$version"
+          sdk="gstreamer-1.0-android-universal-$version.tar.xz"
+          cd "$RUNNER_TEMP"
+          curl -fL -C - --retry 10 --retry-all-errors --retry-delay 5 -o "$sdk" "$base/$sdk"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 "$base/$sdk.sha256sum" | sha256sum -c -
+          mkdir -p gst-android
+          tar -xJf "$sdk" -C gst-android armv7
+          rm -f "$sdk"
+          cd "$GITHUB_WORKSPACE"
+          root="$RUNNER_TEMP/gst-android/armv7"
+          bash scripts/gstreamer/build-faad-android.sh "$root" "$RUNNER_TEMP/faad"
+          FAAD_DIR="$RUNNER_TEMP/faad" bash scripts/gstreamer/package-android.sh "$root" "$BUNDLE"
+          bash scripts/gstreamer/smoke-test-android.sh "$BUNDLE"
+          # built here, so assets.sh has nothing to fetch
+          echo local | tee "$BUNDLE/sha256.txt" > "$BUNDLE/.fetched"
+
+      - name: Save the GStreamer bundle
+        if: steps.gst.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.BUNDLE }}
+          key: ${{ steps.gst.outputs.cache-primary-key }}
+
+      # The same debug key every time, or each apk would need the last one uninstalled first.
+      - name: Keep the signing key
+        uses: actions/cache@v6
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore
+
+      - name: Cache Cargo and Gradle
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            native/target
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches
+          key: jeep-${{ hashFiles('native/Cargo.lock', 'android/gradle.properties') }}-${{ github.run_id }}
+          restore-keys: jeep-${{ hashFiles('native/Cargo.lock', 'android/gradle.properties') }}-
+
+      - name: Build the apk
+        working-directory: native
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.android
+          [[ -f ~/.android/debug.keystore ]] || keytool -genkeypair -keystore ~/.android/debug.keystore \
+            -storepass android -keypass android -alias androiddebugkey \
+            -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
+          rm -rf ../dist
+          cargo xtask package-android
+
+      - name: Upload the apk
+        uses: actions/upload-artifact@v7
+        with:
+          name: LIVI-jeep-32bit-apk
+          path: dist/*.apk
+
+      # Calls newer than Android 9 show up here as NewApi.
+      - name: Lint
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        working-directory: android
+        run: ./gradlew :app:lintRelease
+
+      - name: Upload the lint report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: lint-report
+          path: android/app/build/reports/lint-results-*
+          if-no-files-found: ignore

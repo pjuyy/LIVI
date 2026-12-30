@@ -3,11 +3,11 @@ set -euo pipefail
 
 # CI only, via gstreamer-assets.yml.
 
-GST_ROOT="$(cd "${1:?GStreamer Android SDK arm64 root required}" && pwd)"
+GST_ROOT="$(cd "${1:?GStreamer Android SDK root for the ABI required}" && pwd)"
 OUT="${2:-assets/gstreamer/android-arm64}"
 ANDROID_API="${ANDROID_API:-24}"
 NDK="${ANDROID_NDK_HOME:?ANDROID_NDK_HOME not set}"
-ABI=arm64-v8a
+ABI="${ANDROID_ABI:-arm64-v8a}"
 
 if [[ -z "${FAAD_DIR:-}" || ! -f "$FAAD_DIR/libgstfaad.a" || ! -f "$FAAD_DIR/libfaad.a" ]]; then
   echo "FAAD_DIR not set or incomplete, run build-faad-android.sh first" >&2
@@ -155,7 +155,7 @@ printf '%s\n' "$GST_VERSION" > "$OUT/version.txt"
 
 rm -rf "$work"
 
-echo "Created android-arm64 GStreamer bundle at: $OUT"
+echo "Created $ABI GStreamer bundle at: $OUT"
 echo "Bundle size:"
 du -sh "$OUT"
 echo "Top-level contents:"

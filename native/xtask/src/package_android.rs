@@ -10,9 +10,36 @@ use crate::util::{
     build_date, build_run, build_sha, copy_tree, exec, fetch_gstreamer, root, version,
 };
 
-const ABI: &str = "arm64-v8a";
-const TARGET: &str = "aarch64_linux_android";
-const GST: &str = "android-arm64";
+struct Abi {
+    name: &'static str,
+    target: &'static str,
+    gst: &'static str,
+}
+
+const ABIS: [Abi; 2] = [
+    Abi {
+        name: "arm64-v8a",
+        target: "aarch64_linux_android",
+        gst: "android-arm64",
+    },
+    Abi {
+        name: "armeabi-v7a",
+        target: "armv7_linux_androideabi",
+        gst: "android-armv7",
+    },
+];
+
+/// The ABI to build, `LIVI_ANDROID_ABI` or arm64. Gradle reads the same variable.
+fn abi() -> Result<&'static Abi, String> {
+    let name = std::env::var("LIVI_ANDROID_ABI").unwrap_or_else(|_| ABIS[0].name.into());
+    find(&name)
+}
+
+fn find(name: &str) -> Result<&'static Abi, String> {
+    ABIS.iter()
+        .find(|abi| abi.name == name)
+        .ok_or_else(|| format!("no Android build for {name}"))
+}
 
 fn sdk() -> Result<PathBuf, String> {
     if let Some(dir) = std::env::var_os("ANDROID_HOME") {
@@ -75,10 +102,11 @@ fn android_jar(sdk: &Path, compile_sdk: &str) -> Result<PathBuf, String> {
 }
 
 fn cargo(sdk: &Path, android: &Path) -> Result<Command, String> {
-    fetch_gstreamer(GST)?;
+    let abi = abi()?;
+    fetch_gstreamer(abi.gst)?;
     let pkgconfig = root()
         .join("assets/gstreamer")
-        .join(GST)
+        .join(abi.gst)
         .join("lib/pkgconfig");
     let compile_sdk = property(android, "livi.compileSdk")?;
     let mut cmd = Command::new("cargo");
@@ -88,12 +116,18 @@ fn cargo(sdk: &Path, android: &Path) -> Result<Command, String> {
         .env("LIVI_BUILD_SHA", build_sha())
         .env("LIVI_BUILD_RUN", build_run())
         .env("PKG_CONFIG_ALLOW_CROSS", "1")
-        .env(format!("PKG_CONFIG_PATH_{TARGET}"), &pkgconfig)
-        .env(format!("PKG_CONFIG_LIBDIR_{TARGET}"), &pkgconfig)
+        .env(format!("PKG_CONFIG_PATH_{}", abi.target), &pkgconfig)
+        .env(format!("PKG_CONFIG_LIBDIR_{}", abi.target), &pkgconfig)
         .env("ANDROID_HOME", sdk)
         .env("ANDROID_NDK_HOME", ndk(sdk, android)?)
         .env("ANDROID_JAR", android_jar(sdk, &compile_sdk)?)
-        .args(["ndk", "-t", ABI, "-P", &property(android, "livi.minSdk")?]);
+        .args([
+            "ndk",
+            "-t",
+            abi.name,
+            "-P",
+            &property(android, "livi.minSdk")?,
+        ]);
     Ok(cmd)
 }
 
@@ -114,6 +148,7 @@ pub fn check() -> Result<(), String> {
 
 pub fn run() -> Result<(), String> {
     let root = root();
+    let abi = abi()?;
     let version = version()?;
     let sdk = sdk()?;
     let android = root.join("android");
@@ -127,8 +162,8 @@ pub fn run() -> Result<(), String> {
             .args(["build", "--release", "--locked", "-p", "livi-android"]),
     )?;
 
-    let gst = root.join("assets/gstreamer").join(GST);
-    let libs = generated.join("jniLibs").join(ABI);
+    let gst = root.join("assets/gstreamer").join(abi.gst);
+    let libs = generated.join("jniLibs").join(abi.name);
     fs::create_dir_all(&libs).map_err(|e| e.to_string())?;
     let gst_lib = "libgstreamer_android.so";
     fs::copy(gst.join("lib").join(gst_lib), libs.join(gst_lib))
@@ -154,7 +189,7 @@ pub fn run() -> Result<(), String> {
 
     let dist = root.join("dist");
     fs::create_dir_all(&dist).map_err(|e| e.to_string())?;
-    let apk = dist.join(format!("LIVI-{version}-android-arm64.apk"));
+    let apk = dist.join(format!("LIVI-{version}-{}.apk", abi.gst));
     fs::copy(
         android.join("app/build/outputs/apk/release/app-release.apk"),
         &apk,
@@ -167,6 +202,12 @@ pub fn run() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_known_abis_are_built() {
+        assert_eq!(find("armeabi-v7a").unwrap().gst, "android-armv7");
+        assert!(find("x86").is_err());
+    }
 
     #[test]
     fn versions_compare_by_number_not_by_text() {

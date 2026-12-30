@@ -75,6 +75,9 @@ fn signing(state: &Value, t: &Strings) -> String {
                 .map_or(String::new(), |g| format!(" {g}.0"));
             format!("{name}{generation}, i2c-{bus} @0x{address:02X}")
         }
+        _ if mfi["blocked"].as_array().is_some_and(|b| !b.is_empty()) => {
+            t.t("settings.mfiBlocked", "I2C found, no permission")
+        }
         _ if mfi["probed"].as_bool() == Some(true) => {
             t.t("settings.mfiNoChip", "No coprocessor found")
         }
@@ -141,5 +144,7 @@ mod tests {
         assert_eq!(rows(&found, &t)[2].value, "Coprocessor 3.0, i2c-4 @0x10");
         let none = json!({ "mfi": { "probed": true, "chip": null } });
         assert_eq!(rows(&none, &t)[2].value, "No coprocessor found");
+        let kept = json!({ "mfi": { "probed": true, "chip": null, "blocked": [0, 1] } });
+        assert_eq!(rows(&kept, &t)[2].value, "I2C found, no permission");
     }
 }

@@ -321,6 +321,12 @@ Install `LIVI-*-android-arm64.apk` on Android 10 or newer.
 - Wired and wireless CarPlay and Android Auto, wireless over the device's own Bluetooth and Wi-Fi or over a LIVI Link
 - The LIVI Link's web page is at http://livi-link.local from a client on Wi-Fi
 
+### 32-bit head units
+
+The `jeep` workflow builds `LIVI-*-android-armv7.apk` for 32-bit units on Android 9, including
+those that report a newer version than they run. Below Android 10 the system names the
+unit's own Wi-Fi network itself, so the name set in LIVI does not apply there.
+
 ## iOS (arm64)
 
 LIVI also runs on iOS and iPadOS. The releases carry an unsigned `ipa`, which Apple does not let onto a device as it is. Sign it with your own Apple developer account on a Mac with Xcode:
